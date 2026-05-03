@@ -1,0 +1,16 @@
+2026-05-02 09:00:00 [INFO] 用户登录请求 - username: admin@example.com, IP: 192.168.1.100
+2026-05-02 09:00:02 [INFO] 密码验证成功 - user_id: 1
+2026-05-02 09:00:05 [INFO] 生成JWT令牌 - 有效期: 2小时
+2026-05-02 09:10:00 [INFO] 调用支付服务 - transaction_id: TXN-99887766
+2026-05-02 09:10:03 [DEBUG] 构建支付请求 - amount: 999.00, currency: CNY
+2026-05-02 09:10:05 [WARN] 支付服务响应时间: 4800ms (超时阈值: 5000ms)
+2026-05-02 09:10:06 [INFO] 支付成功 - transaction_id: TXN-99887766
+2026-05-02 09:15:00 [INFO] 缓存预热任务开始
+2026-05-02 09:15:30 [INFO] 缓存预热完成 - 加载 15000 条数据
+2026-05-02 09:20:00 [ERROR] NullPointerException - 调用下游服务时发生空指针异常
+2026-05-02 09:20:00 [ERROR] java.lang.NullPointerException: Cannot invoke "String.length()" because "userName" is null
+2026-05-02 09:20:00 [ERROR] 	at com.example.service.UserService.validateUser(UserService.java:89)
+2026-05-02 09:20:00 [ERROR] 	at com.example.controller.UserController.getUser(UserController.java:45)
+2026-05-02 09:20:05 [WARN] 请求处理异常 - 返回 500 Internal Server Error
+2026-05-02 09:30:00 [INFO] 系统运行状态检查 - CPU: 45%, Memory: 62%, Disk: 78%
+2026-05-02 09:30:10 [INFO] 定时任务执行完成 - 清理过期会话: 156 个

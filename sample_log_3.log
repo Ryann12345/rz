@@ -1,0 +1,16 @@
+2026-05-02 08:20:00 [INFO] 批量数据导入任务开始 - 批次: BATCH-20241201-001
+2026-05-02 08:20:05 [INFO] 读取CSV文件: /data/import/users_20241201.csv, 预计行数: 50000
+2026-05-02 08:25:00 [DEBUG] 已处理 10000 条记录
+2026-05-02 08:30:00 [DEBUG] 已处理 20000 条记录
+2026-05-02 08:35:00 [DEBUG] 已处理 30000 条记录
+2026-05-02 08:35:30 [WARN] JVM堆内存使用率已达 85% - 建议关注
+2026-05-02 08:40:00 [DEBUG] 已处理 40000 条记录
+2026-05-02 08:42:15 [ERROR] OutOfMemoryError: Java heap space
+2026-05-02 08:42:15 [ERROR] java.lang.OutOfMemoryError: Java heap space
+2026-05-02 08:42:15 [ERROR] 	at java.base/java.util.Arrays.copyOf(Arrays.java:3537)
+2026-05-02 08:42:15 [ERROR] 	at java.base/java.util.ArrayList.ensureCapacity(ArrayList.java:251)
+2026-05-02 08:42:15 [ERROR] 	at com.example.service.DataImportService.processRecord(DataImportService.java:156)
+2026-05-02 08:42:15 [ERROR] 	at com.example.service.DataImportService$$Lambda$125/0x0000000800e1c840.accept(Unknown Source)
+2026-05-02 08:42:20 [CRITICAL] 批量导入任务异常终止 - 批次: BATCH-20241201-001
+2026-05-02 08:42:20 [CRITICAL] 已处理记录数: 42350, 失败记录数: 1
+2026-05-02 08:45:00 [INFO] JVM堆内存已释放 - 当前使用率: 35%
