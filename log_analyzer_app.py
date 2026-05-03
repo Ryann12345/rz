@@ -212,27 +212,615 @@ def get_error_context(entries: List[LogEntry], error_index: int, context_lines: 
     return before, error_entry, after
 
 
+ERROR_RULES = [
+    {
+        "patterns": [
+            "OutOfMemoryError",
+            "Java heap space",
+            "内存溢出",
+            "OOM"
+        ],
+        "category": "内存错误",
+        "summary": "JVM堆内存溢出错误。应用程序在尝试分配新对象时，堆内存空间不足。",
+        "causes": [
+            "1. 堆内存配置过小，无法处理当前数据量",
+            "2. 批量处理数据时未分页，一次性加载过多数据到内存",
+            "3. 存在内存泄漏，对象无法被GC回收",
+            "4. 缓存数据过大且未设置过期策略",
+            "5. 大对象（如大数组、大集合）持续创建"
+        ],
+        "suggestions": [
+            "1. 增加JVM堆内存: -Xmx 调整（如 -Xmx4g）",
+            "2. 检查批量处理逻辑，实现分页处理",
+            "3. 使用内存分析工具（MAT、JProfiler）分析堆转储",
+            "4. 检查缓存使用，设置合理的TTL和最大容量",
+            "5. 查看GC日志，分析内存使用趋势",
+            "6. 考虑使用流式处理或分批处理大数据集"
+        ]
+    },
+    {
+        "patterns": [
+            "NullPointerException",
+            "NPE",
+            "空指针",
+            "null",
+            "Cannot invoke.*because.*is null"
+        ],
+        "category": "空指针异常",
+        "summary": "空指针异常。代码尝试在一个null对象上调用方法或访问属性。",
+        "causes": [
+            "1. 方法返回值为null，但调用方未做空值检查",
+            "2. 从集合、Map中获取的元素不存在，返回null",
+            "3. 对象未正确初始化就被使用",
+            "4. 数据库查询返回空结果，但代码假设一定有值",
+            "5. 第三方API调用返回null，业务代码未处理"
+        ],
+        "suggestions": [
+            "1. 检查堆栈指向的代码行，确认哪个对象为null",
+            "2. 在使用对象前添加非空校验（if (obj != null)）",
+            "3. 使用Optional避免显式null检查",
+            "4. 检查方法返回值约定，是否可能返回null",
+            "5. 建议添加@NonNull注解进行编译期检查",
+            "6. 查看异常堆栈，定位具体的空值来源"
+        ]
+    },
+    {
+        "patterns": [
+            "CommunicationsException",
+            "Communications link failure",
+            "connection timed out",
+            "SocketTimeoutException",
+            "ConnectException",
+            "连接超时",
+            "connection reset",
+            "Connection refused"
+        ],
+        "category": "数据库连接错误",
+        "summary": "数据库连接异常。应用程序无法与数据库建立连接或连接已断开。",
+        "causes": [
+            "1. 数据库服务器宕机或网络不可达",
+            "2. 数据库连接池已耗尽，无法获取新连接",
+            "3. 网络防火墙/安全组阻止了数据库端口访问",
+            "4. 数据库连接超时时间设置过短",
+            "5. 数据库连接长时间空闲被服务器关闭",
+            "6. DNS解析问题导致无法解析数据库主机名"
+        ],
+        "suggestions": [
+            "1. 检查数据库服务器是否正常运行",
+            "2. 测试网络连通性: ping 数据库主机; telnet 数据库端口",
+            "3. 检查连接池配置: 最大连接数、等待超时时间",
+            "4. 考虑添加连接测试查询（validationQuery）",
+            "5. 检查防火墙和安全组规则",
+            "6. 查看数据库服务器的错误日志",
+            "7. 考虑配置连接池的空闲连接检测"
+        ]
+    },
+    {
+        "patterns": [
+            "SQLException",
+            "SQL.*Exception",
+            "sql.*error",
+            "SQLSyntaxErrorException",
+            "MySQLSyntaxErrorException",
+            "ORA-",
+            "PG::"
+        ],
+        "category": "SQL执行错误",
+        "summary": "SQL执行异常。数据库执行SQL语句时发生错误。",
+        "causes": [
+            "1. SQL语法错误，拼写错误或关键字使用不当",
+            "2. 表或列不存在，可能是表结构变更导致",
+            "3. 数据类型不匹配，插入或查询的数据类型与表定义不符",
+            "4. 主键冲突或唯一约束违反",
+            "5. 外键约束违反，引用的记录不存在",
+            "6. 权限不足，数据库用户无执行该操作的权限"
+        ],
+        "suggestions": [
+            "1. 仔细检查异常消息中的SQL语句",
+            "2. 检查表结构是否与代码预期一致",
+            "3. 确认参数绑定是否正确，是否有SQL注入风险",
+            "4. 检查数据类型映射是否正确",
+            "5. 在数据库客户端手动执行SQL验证",
+            "6. 检查数据库用户权限",
+            "7. 开启SQL日志，查看实际执行的完整SQL"
+        ]
+    },
+    {
+        "patterns": [
+            "ArrayIndexOutOfBoundsException",
+            "IndexOutOfBoundsException",
+            "StringIndexOutOfBoundsException",
+            "数组越界",
+            "索引越界"
+        ],
+        "category": "索引越界错误",
+        "summary": "数组或集合索引越界异常。访问的索引超出了数组或集合的有效范围。",
+        "causes": [
+            "1. 循环条件错误，使用了 <= 而不是 <",
+            "2. 假设数组/集合非空，但实际为空",
+            "3. 字符串操作时索引超出长度",
+            "4. 多线程下集合被修改，导致迭代器失效",
+            "5. 分页计算错误，起始位置超出数据总量"
+        ],
+        "suggestions": [
+            "1. 检查异常堆栈指向的数组/集合访问代码",
+            "2. 访问前检查数组长度或集合大小",
+            "3. 使用增强for循环或迭代器避免手动索引管理",
+            "4. 检查循环边界条件是否正确",
+            "5. 字符串操作前检查长度",
+            "6. 考虑使用Optional处理可能为空的集合"
+        ]
+    },
+    {
+        "patterns": [
+            "ClassCastException",
+            "类型转换",
+            "cannot be cast to"
+        ],
+        "category": "类型转换错误",
+        "summary": "类型转换异常。尝试将一个对象强制转换为它不是的类型。",
+        "causes": [
+            "1. 从集合中获取对象时未做类型检查",
+            "2. 泛型使用不当，原始类型与泛型混用",
+            "3. 序列化/反序列化后类型不匹配",
+            "4. 依赖库版本不一致导致类定义不同",
+            "5. 反射操作时类型判断错误"
+        ],
+        "suggestions": [
+            "1. 使用instanceof进行类型检查后再转换",
+            "2. 正确使用泛型，避免原始类型",
+            "3. 检查集合的泛型声明是否正确",
+            "4. 考虑使用类型安全的容器（如TypeToken）",
+            "5. 检查依赖库版本是否一致",
+            "6. 查看异常信息中实际类型和期望类型"
+        ]
+    },
+    {
+        "patterns": [
+            "IllegalArgumentException",
+            "非法参数",
+            "invalid argument",
+            "parameter.*invalid"
+        ],
+        "category": "非法参数错误",
+        "summary": "非法参数异常。方法接收到的参数不合法或不符合预期。",
+        "causes": [
+            "1. 传递了null给不接受null的方法",
+            "2. 数值参数超出有效范围（如负数表示数量）",
+            "3. 字符串参数格式不正确（如日期格式、邮箱格式）",
+            "4. 枚举值不存在，传入了未定义的枚举常量",
+            "5. 业务参数校验失败（如年龄为负数、金额为负）"
+        ],
+        "suggestions": [
+            "1. 查看异常消息，了解具体是哪个参数非法",
+            "2. 检查调用方传递的参数值",
+            "3. 确认方法的参数约束文档",
+            "4. 在调用方法前进行参数校验",
+            "5. 建议使用Bean Validation（@NotNull, @Min等）",
+            "6. 检查参数传递链路，追踪参数来源"
+        ]
+    },
+    {
+        "patterns": [
+            "IllegalStateException",
+            "状态异常",
+            "invalid state"
+        ],
+        "category": "非法状态错误",
+        "summary": "非法状态异常。对象或系统处于不允许执行当前操作的状态。",
+        "causes": [
+            "1. 在对象初始化完成前调用方法",
+            "2. 尝试修改已关闭的资源（如已关闭的流、连接）",
+            "3. 多线程下状态竞争，状态被其他线程修改",
+            "4. 事务状态不正确（如已提交后再操作）",
+            "5. 生命周期管理错误，重复初始化或过早销毁"
+        ],
+        "suggestions": [
+            "1. 检查对象生命周期管理是否正确",
+            "2. 确认资源是否已被关闭或释放",
+            "3. 查看异常消息中的具体状态描述",
+            "4. 检查多线程并发访问时的同步机制",
+            "5. 添加状态检查日志，追踪状态变化",
+            "6. 考虑使用状态模式管理对象状态"
+        ]
+    },
+    {
+        "patterns": [
+            "NoSuchElementException",
+            "元素不存在",
+            "Optional.get"
+        ],
+        "category": "元素不存在错误",
+        "summary": "元素不存在异常。尝试访问的元素不存在于集合或Optional中。",
+        "causes": [
+            "1. Optional.get()在值为null时调用",
+            "2. 迭代器遍历到末尾后继续调用next()",
+            "3. 从空集合中获取元素",
+            "4. Map中不存在指定的key但强制获取",
+            "5. 假设查询一定有结果，但实际返回空"
+        ],
+        "suggestions": [
+            "1. 使用Optional.isPresent()检查后再get()",
+            "2. 推荐使用Optional.orElse()或orElseGet()",
+            "3. 使用迭代器前检查hasNext()",
+            "4. 从Map获取时使用getOrDefault()",
+            "5. 检查数据查询是否可能返回空结果",
+            "6. 集合操作前检查是否为空"
+        ]
+    },
+    {
+        "patterns": [
+            "IOException",
+            "FileNotFoundException",
+            "文件不存在",
+            "文件找不到",
+            "read error",
+            "write error",
+            "NoSuchFileException"
+        ],
+        "category": "IO错误",
+        "summary": "IO操作异常。文件读写或网络IO操作失败。",
+        "causes": [
+            "1. 文件路径不存在或拼写错误",
+            "2. 文件权限不足，无法读写",
+            "3. 磁盘空间不足",
+            "4. 文件被其他进程锁定",
+            "5. 网络中断导致远程文件访问失败",
+            "6. 路径包含特殊字符或编码问题"
+        ],
+        "suggestions": [
+            "1. 检查文件路径是否正确存在",
+            "2. 确认应用程序有文件读写权限",
+            "3. 检查磁盘空间: df -h",
+            "4. 检查文件是否被其他程序占用",
+            "5. 检查目录权限和父目录是否存在",
+            "6. 考虑使用绝对路径而非相对路径",
+            "7. 检查文件名编码是否与系统一致"
+        ]
+    },
+    {
+        "patterns": [
+            "TimeoutException",
+            "SocketTimeoutException",
+            "ReadTimeout",
+            "ConnectTimeout",
+            "超时",
+            "timed out",
+            "timeout"
+        ],
+        "category": "超时错误",
+        "summary": "操作超时异常。某个操作在规定时间内未完成。",
+        "causes": [
+            "1. 下游服务响应缓慢或不可用",
+            "2. 网络延迟高或网络不稳定",
+            "3. 数据库查询执行时间过长",
+            "4. 超时时间设置过短",
+            "5. 服务器负载过高，处理能力不足",
+            "6. DNS解析缓慢"
+        ],
+        "suggestions": [
+            "1. 检查超时时间配置是否合理",
+            "2. 监控下游服务的响应时间",
+            "3. 检查网络连通性和延迟",
+            "4. 分析慢查询日志，优化数据库查询",
+            "5. 考虑添加重试机制和熔断机制",
+            "6. 检查服务器CPU、内存、IO负载",
+            "7. 考虑异步处理耗时操作"
+        ]
+    },
+    {
+        "patterns": [
+            "SecurityException",
+            "AccessDeniedException",
+            "权限不足",
+            "没有权限",
+            "forbidden",
+            "403",
+            "Unauthorized",
+            "401"
+        ],
+        "category": "权限错误",
+        "summary": "权限不足异常。操作被安全策略或权限控制拒绝。",
+        "causes": [
+            "1. 当前用户/角色缺少执行该操作的权限",
+            "2. JVM安全策略阻止了某些操作",
+            "3. 文件系统权限不足",
+            "4. 网络端口被防火墙阻止",
+            "5. API调用缺少认证令牌或令牌无效",
+            "6. 数据库用户权限不足"
+        ],
+        "suggestions": [
+            "1. 检查当前用户的角色和权限配置",
+            "2. 确认安全策略文件配置",
+            "3. 检查文件/目录权限设置",
+            "4. 检查API认证令牌是否有效",
+            "5. 查看权限管理系统的日志",
+            "6. 确认数据库用户拥有所需权限",
+            "7. 检查防火墙和安全组规则"
+        ]
+    },
+    {
+        "patterns": [
+            "ConcurrentModificationException",
+            "并发修改",
+            "concurrent modification"
+        ],
+        "category": "并发修改错误",
+        "summary": "并发修改异常。在迭代过程中修改了集合，或多线程非安全地访问集合。",
+        "causes": [
+            "1. 在foreach循环中调用集合的remove/add方法",
+            "2. 多线程同时修改非线程安全的集合",
+            "3. 迭代器创建后集合结构被修改",
+            "4. 使用ArrayList等非线程安全集合在多线程环境"
+        ],
+        "suggestions": [
+            "1. 使用Iterator的remove()方法而非集合的remove()",
+            "2. 使用线程安全的集合类（CopyOnWriteArrayList, ConcurrentHashMap）",
+            "3. 在多线程访问时添加同步机制",
+            "4. 考虑在迭代前创建副本进行修改",
+            "5. 使用Java 8+的removeIf()方法",
+            "6. 检查是否有隐式的并发访问"
+        ]
+    },
+    {
+        "patterns": [
+            "NumberFormatException",
+            "ParseException",
+            "格式错误",
+            "parse error",
+            "无法解析",
+            "For input string"
+        ],
+        "category": "格式解析错误",
+        "summary": "格式解析异常。字符串无法转换为期望的数值类型或日期格式。",
+        "causes": [
+            "1. 字符串包含非数字字符，无法转为数字",
+            "2. 日期格式字符串与实际格式不匹配",
+            "3. 空字符串或null传递给解析方法",
+            "4. 数值超出目标类型范围（如int放不下）",
+            "5. 科学计数法或特殊格式未正确处理"
+        ],
+        "suggestions": [
+            "1. 检查输入字符串的实际内容",
+            "2. 使用正则表达式预校验格式",
+            "3. 考虑使用NumberUtils工具类（Apache Commons Lang）",
+            "4. 日期解析使用DateTimeFormatter并指定格式",
+            "5. 添加异常处理，提供默认值或友好错误提示",
+            "6. 检查是否有前后空格，使用trim()处理"
+        ]
+    },
+    {
+        "patterns": [
+            "UnsupportedOperationException",
+            "不支持的操作",
+            "unsupported operation"
+        ],
+        "category": "不支持操作错误",
+        "summary": "不支持的操作异常。尝试调用对象不支持的方法。",
+        "causes": [
+            "1. 使用Arrays.asList()返回的固定大小列表执行add/remove",
+            "2. 调用Collections.unmodifiableList()的修改方法",
+            "3. 某些集合视图不支持修改操作",
+            "4. 子类未实现父类的可选方法",
+            "5. 使用了旧版本API中不支持的新方法"
+        ],
+        "suggestions": [
+            "1. 检查集合是否是不可修改视图",
+            "2. Arrays.asList()如需修改，包装为new ArrayList<>()",
+            "3. 查看API文档确认方法是否支持",
+            "4. 检查依赖库版本是否匹配",
+            "5. 使用支持修改的集合实现类",
+            "6. 考虑创建集合的副本进行修改"
+        ]
+    },
+    {
+        "patterns": [
+            "StackOverflowError",
+            "栈溢出",
+            "stack overflow"
+        ],
+        "category": "栈溢出错误",
+        "summary": "栈溢出错误。方法调用递归过深或无限递归导致栈空间耗尽。",
+        "causes": [
+            "1. 递归方法缺少终止条件或条件永远不满足",
+            "2. 递归深度过大，超出默认栈大小",
+            "3. 循环依赖导致方法互相无限调用",
+            "4. 大数据集使用递归处理而非迭代",
+            "5. JVM栈大小配置过小"
+        ],
+        "suggestions": [
+            "1. 检查递归方法的终止条件是否正确",
+            "2. 考虑将递归改为迭代实现",
+            "3. 对于树/图遍历，考虑使用显式栈",
+            "4. 增加JVM栈大小: -Xss（如 -Xss2m）",
+            "5. 检查是否有循环依赖导致的无限递归",
+            "6. 优化递归算法，使用尾递归或记忆化"
+        ]
+    },
+    {
+        "patterns": [
+            "ClassNotFoundException",
+            "NoClassDefFoundError",
+            "找不到类",
+            "class not found",
+            "LinkageError"
+        ],
+        "category": "类加载错误",
+        "summary": "类加载异常。运行时无法找到编译时存在的类。",
+        "causes": [
+            "1. 缺少依赖jar包或依赖版本不匹配",
+            "2. 类路径配置错误",
+            "3. 依赖冲突，多个版本同一类存在",
+            "4. 编译时依赖但运行时未提供（scope=provided）",
+            "5. 类加载器隔离导致无法访问",
+            "6. Jar包损坏或未正确部署"
+        ],
+        "suggestions": [
+            "1. 检查缺失的类属于哪个依赖包",
+            "2. 使用Maven dependency:tree分析依赖冲突",
+            "3. 检查war/jar包中是否包含所需依赖",
+            "4. 确认依赖的scope配置",
+            "5. 检查类路径配置",
+            "6. 考虑使用mvn dependency:resolve查看实际解析的版本",
+            "7. 检查是否有类加载器隔离问题（如Tomcat、OSGi）"
+        ]
+    },
+    {
+        "patterns": [
+            "InterruptedException",
+            "中断异常",
+            "interrupted"
+        ],
+        "category": "线程中断错误",
+        "summary": "线程中断异常。线程在等待或休眠时被其他线程中断。",
+        "causes": [
+            "1. 其他线程调用了该线程的interrupt()方法",
+            "2. 线程池关闭时中断正在执行的任务",
+            "3. Future.cancel(true)取消任务",
+            "4. 系统级别的中断信号",
+            "5. 线程等待时间过长被主动中断"
+        ],
+        "suggestions": [
+            "1. 正确处理InterruptedException，恢复中断状态",
+            "2. 检查是否有其他线程主动中断",
+            "3. 查看线程池配置和关闭策略",
+            "4. 检查超时设置和取消逻辑",
+            "5. 在catch块中恢复中断: Thread.currentThread().interrupt()",
+            "6. 考虑使用更安全的并发工具类"
+        ]
+    }
+]
+
+GENERAL_ERROR_RULE = {
+    "category": "通用错误",
+    "summary": "应用程序运行时错误。需要结合更多上下文信息进行分析。",
+    "causes": [
+        "1. 业务逻辑执行过程中发生未预期的错误",
+        "2. 数据状态不一致导致处理失败",
+        "3. 依赖服务或组件返回错误",
+        "4. 配置不正确导致运行时异常",
+        "5. 并发或时序问题导致的偶发错误"
+    ],
+    "suggestions": [
+        "1. 仔细阅读错误消息和异常堆栈",
+        "2. 检查错误发生前后的上下文日志",
+        "3. 查看是否有相关的WARN或INFO日志作为线索",
+        "4. 确认配置是否正确",
+        "5. 检查依赖服务是否正常",
+        "6. 考虑是否存在并发或时序问题",
+        "7. 配置API Key使用AI进行更深入的分析"
+    ]
+}
+
+
+class RuleBasedAnalyzer:
+    def __init__(self):
+        self.rules = ERROR_RULES
+    
+    def match_rule(self, error_message: str, context_before: str, context_after: str) -> Dict:
+        full_text = f"{error_message}\n{context_before}\n{context_after}".lower()
+        
+        for rule in self.rules:
+            for pattern in rule["patterns"]:
+                pattern_lower = pattern.lower()
+                if pattern_lower in full_text:
+                    return rule
+        
+        return GENERAL_ERROR_RULE
+    
+    def extract_keywords(self, error_message: str, context_before: str, context_after: str) -> List[str]:
+        keywords = []
+        full_text = f"{error_message}\n{context_before}\n{context_after}"
+        
+        keyword_patterns = [
+            (r'(\w+Exception)', "异常类型"),
+            (r'(\w+Error)', "错误类型"),
+            (r'line (\d+)', "行号"),
+            (r'class (\w+)', "类名"),
+            (r'method (\w+)', "方法名"),
+            (r'at ([\w.$]+)', "堆栈位置")
+        ]
+        
+        import re
+        for pattern, _ in keyword_patterns:
+            matches = re.findall(pattern, full_text)
+            keywords.extend(matches)
+        
+        return list(set(keywords))[:10]
+    
+    def analyze(self, error_message: str, context_before: str, context_after: str) -> Dict[str, str]:
+        matched_rule = self.match_rule(error_message, context_before, context_after)
+        keywords = self.extract_keywords(error_message, context_before, context_after)
+        
+        summary_parts = []
+        if matched_rule["category"] != "通用错误":
+            summary_parts.append(f"【{matched_rule['category']}】")
+        summary_parts.append(matched_rule["summary"])
+        if keywords:
+            summary_parts.append(f"\n\n关键信息: {', '.join(keywords[:5])}")
+        
+        causes = '\n'.join(matched_rule["causes"])
+        suggestions = '\n'.join(matched_rule["suggestions"])
+        
+        if matched_rule == GENERAL_ERROR_RULE and error_message:
+            error_preview = error_message[:100] + "..." if len(error_message) > 100 else error_message
+            summary_parts.append(f"\n\n原始错误: {error_preview}")
+        
+        return {
+            "summary": ''.join(summary_parts),
+            "possible_causes": causes,
+            "suggestions": suggestions,
+            "mode": "offline"
+        }
+
+
 class LLMAnalyzer:
     def __init__(self):
         self.api_key = os.environ.get("DEEPSEEK_API_KEY", "")
         self.api_base = "https://api.deepseek.com/v1"
         self.model = "deepseek-chat"
+        self.rule_analyzer = RuleBasedAnalyzer()
+        self._force_offline = False
     
-    def is_configured(self) -> bool:
+    def is_api_configured(self) -> bool:
         return bool(self.api_key.strip())
     
+    def get_analysis_mode(self) -> str:
+        if self._force_offline or not self.is_api_configured():
+            return "offline"
+        return "api"
+    
+    def get_mode_display(self) -> str:
+        if self._force_offline:
+            return "🔒 离线规则分析（已禁用API）"
+        elif self.is_api_configured():
+            return "🚀 API智能分析（DeepSeek）"
+        else:
+            return "📘 离线规则分析（可配置API增强）"
+    
+    def set_force_offline(self, force: bool):
+        self._force_offline = force
+    
     def analyze_error(self, error_message: str, context_before: str, context_after: str) -> Dict[str, str]:
-        if not self.is_configured():
-            return {
-                "summary": "⚠️ 未配置大模型 API Key。请设置 DEEPSEEK_API_KEY 环境变量。",
-                "possible_causes": "1. 请在系统环境变量中配置 DEEPSEEK_API_KEY\n2. 或在设置中输入 API Key",
-                "suggestions": "1. 访问 https://platform.deepseek.com/ 获取免费 API Key\n2. 配置环境变量后重启应用"
-            }
+        use_api = self.is_api_configured() and not self._force_offline
         
-        try:
-            import requests
-            
-            prompt = f"""你是一个专业的日志分析专家。请分析以下错误日志：
+        if use_api:
+            try:
+                result = self._call_api(error_message, context_before, context_after)
+                result["mode"] = "api"
+                return result
+            except Exception as e:
+                offline_result = self.rule_analyzer.analyze(error_message, context_before, context_after)
+                offline_result["summary"] = f"[API分析失败，已降级到规则分析] {e}\n\n{offline_result['summary']}"
+                offline_result["mode"] = "offline_fallback"
+                return offline_result
+        else:
+            return self.rule_analyzer.analyze(error_message, context_before, context_after)
+    
+    def _call_api(self, error_message: str, context_before: str, context_after: str) -> Dict[str, str]:
+        import requests
+        
+        prompt = f"""你是一个专业的日志分析专家。请分析以下错误日志：
 
 **错误消息：**
 {error_message}
@@ -253,85 +841,68 @@ class LLMAnalyzer:
 
 请直接给出答案，不要使用markdown格式的代码块。"""
 
-            headers = {
-                "Content-Type": "application/json",
-                "Authorization": f"Bearer {self.api_key}"
-            }
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}"
+        }
+        
+        data = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": "你是一个专业的日志分析专家，擅长分析程序错误日志并给出解决方案。请用简洁、专业的中文回答。"},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.7,
+            "max_tokens": 2000
+        }
+        
+        response = requests.post(
+            f"{self.api_base}/chat/completions",
+            headers=headers,
+            json=data,
+            timeout=60
+        )
+        
+        if response.status_code == 200:
+            result = response.json()
+            content = result['choices'][0]['message']['content']
             
-            data = {
-                "model": self.model,
-                "messages": [
-                    {"role": "system", "content": "你是一个专业的日志分析专家，擅长分析程序错误日志并给出解决方案。请用简洁、专业的中文回答。"},
-                    {"role": "user", "content": prompt}
-                ],
-                "temperature": 0.7,
-                "max_tokens": 2000
-            }
+            summary = ""
+            causes = ""
+            suggestions = ""
             
-            response = requests.post(
-                f"{self.api_base}/chat/completions",
-                headers=headers,
-                json=data,
-                timeout=60
-            )
+            lines = content.split('\n')
+            current_section = None
             
-            if response.status_code == 200:
-                result = response.json()
-                content = result['choices'][0]['message']['content']
+            for line in lines:
+                line = line.strip()
+                if not line:
+                    continue
                 
-                summary = ""
-                causes = ""
-                suggestions = ""
+                if '错误摘要' in line:
+                    current_section = 'summary'
+                    continue
+                elif '可能原因' in line:
+                    current_section = 'causes'
+                    continue
+                elif '处理建议' in line:
+                    current_section = 'suggestions'
+                    continue
                 
-                lines = content.split('\n')
-                current_section = None
-                
-                for line in lines:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    
-                    if '错误摘要' in line:
-                        current_section = 'summary'
-                        continue
-                    elif '可能原因' in line:
-                        current_section = 'causes'
-                        continue
-                    elif '处理建议' in line:
-                        current_section = 'suggestions'
-                        continue
-                    
-                    if current_section == 'summary':
-                        summary += line + '\n'
-                    elif current_section == 'causes':
-                        causes += line + '\n'
-                    elif current_section == 'suggestions':
-                        suggestions += line + '\n'
-                
-                return {
-                    "summary": summary.strip() or content,
-                    "possible_causes": causes.strip() or "请查看完整分析",
-                    "suggestions": suggestions.strip() or "请查看完整分析"
-                }
-            else:
-                return {
-                    "summary": f"API调用失败: {response.status_code}",
-                    "possible_causes": "1. API Key 无效\n2. 网络连接问题\n3. API 服务不可用",
-                    "suggestions": f"1. 检查 API Key 是否正确\n2. 检查网络连接\n3. 响应: {response.text[:200]}"
-                }
-                
-        except ImportError:
+                if current_section == 'summary':
+                    summary += line + '\n'
+                elif current_section == 'causes':
+                    causes += line + '\n'
+                elif current_section == 'suggestions':
+                    suggestions += line + '\n'
+            
             return {
-                "summary": "需要安装 requests 库",
-                "possible_causes": "1. 未安装 requests 库",
-                "suggestions": "1. 运行: pip install requests"
+                "summary": summary.strip() or content,
+                "possible_causes": causes.strip() or "请查看完整分析",
+                "suggestions": suggestions.strip() or "请查看完整分析"
             }
-        except Exception as e:
-            return {
-                "summary": f"分析出错: {str(e)}",
-                "possible_causes": "1. 网络连接问题\n2. API 配置错误\n3. 请求超时",
-                "suggestions": "1. 检查网络连接\n2. 确认 API Key 配置正确\n3. 稍后重试"
-            }
+        else:
+            raise Exception(f"API返回错误: {response.status_code} - {response.text[:200]}")
 
 
 class LogHighlighter(QSyntaxHighlighter):
@@ -505,19 +1076,30 @@ class LogAnalyzerWindow(QMainWindow):
         
         layout.addWidget(error_jump_group)
         
-        api_group = QGroupBox("大模型配置")
-        api_layout = QVBoxLayout(api_group)
+        analysis_group = QGroupBox("智能分析模式")
+        analysis_layout = QVBoxLayout(analysis_group)
         
-        api_status = "✅ 已配置" if self.llm_analyzer.is_configured() else "⚠️ 未配置"
-        self.api_status_label = QLabel(f"状态: {api_status}")
-        api_layout.addWidget(self.api_status_label)
+        self.analysis_mode_label = QLabel()
+        self.analysis_mode_label.setWordWrap(True)
+        self.update_analysis_mode_display()
+        analysis_layout.addWidget(self.analysis_mode_label)
         
-        api_hint = QLabel("设置 DEEPSEEK_API_KEY 环境变量")
-        api_hint.setWordWrap(True)
-        api_hint.setStyleSheet("color: #666; font-size: 11px;")
-        api_layout.addWidget(api_hint)
+        if self.llm_analyzer.is_api_configured():
+            self.force_offline_cb = QCheckBox("强制使用离线规则分析")
+            self.force_offline_cb.setChecked(self.llm_analyzer._force_offline)
+            self.force_offline_cb.stateChanged.connect(self.on_force_offline_changed)
+            analysis_layout.addWidget(self.force_offline_cb)
         
-        layout.addWidget(api_group)
+        mode_hint = QLabel()
+        if self.llm_analyzer.is_api_configured():
+            mode_hint.setText("💡 已配置DeepSeek API，可使用AI智能分析")
+        else:
+            mode_hint.setText("💡 设置 DEEPSEEK_API_KEY 环境变量可启用AI增强分析")
+        mode_hint.setWordWrap(True)
+        mode_hint.setStyleSheet("color: #666; font-size: 11px;")
+        analysis_layout.addWidget(mode_hint)
+        
+        layout.addWidget(analysis_group)
         
         layout.addStretch()
         return panel
@@ -1024,19 +1606,48 @@ class LogAnalyzerWindow(QMainWindow):
         self.suggestions_text.setPlainText("")
         self.status_bar.showMessage(f"分析失败: {error_msg}")
     
+    def update_analysis_mode_display(self):
+        if hasattr(self, 'analysis_mode_label'):
+            mode_display = self.llm_analyzer.get_mode_display()
+            self.analysis_mode_label.setText(f"当前模式:\n{mode_display}")
+    
+    def on_force_offline_changed(self, state):
+        is_checked = state == Qt.Checked
+        self.llm_analyzer.set_force_offline(is_checked)
+        self.update_analysis_mode_display()
+        if is_checked:
+            self.status_bar.showMessage("已切换到离线规则分析模式")
+        else:
+            self.status_bar.showMessage("已切换到API智能分析模式")
+    
     def show_about(self):
         QMessageBox.about(
             self,
             "关于",
-            "日志排查工具 v1.0\n\n"
+            "日志排查工具 v1.1\n\n"
             "功能:\n"
             "- 支持多日志文件合并查看\n"
             "- 按时间线排序显示\n"
             "- 按日志级别和文件筛选\n"
             "- 错误快速定位\n"
-            "- AI智能分析错误原因\n\n"
-            "使用 DeepSeek API 进行AI分析\n"
-            "请设置环境变量 DEEPSEEK_API_KEY"
+            "- 智能分析错误原因\n\n"
+            "分析模式:\n"
+            "📘 离线规则分析（默认）- 内置18+常见错误类型规则库\n"
+            "🚀 API智能分析（可选）- 配置 DeepSeek API Key 启用\n\n"
+            "离线规则支持:\n"
+            "• 内存错误 (OutOfMemoryError)\n"
+            "• 空指针异常 (NullPointerException)\n"
+            "• 数据库连接错误\n"
+            "• SQL执行错误\n"
+            "• 索引越界错误\n"
+            "• 类型转换错误\n"
+            "• IO/文件错误\n"
+            "• 超时错误\n"
+            "• 权限错误\n"
+            "• 并发修改错误\n"
+            "• 栈溢出错误\n"
+            "• 类加载错误\n"
+            "• 以及更多常见异常类型..."
         )
 
 
